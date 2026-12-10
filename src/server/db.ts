@@ -50,6 +50,13 @@ for (const col of ['usage_prompt_tokens', 'usage_completion_tokens', 'usage_tota
   }
 }
 
+// 迁移：为 messages 表增加 agent 列（旧库可能已存在，忽略重复列错误）
+try {
+  db.exec(`ALTER TABLE messages ADD COLUMN agent TEXT`)
+} catch (err) {
+  if (!String(err).includes('duplicate column name')) throw err
+}
+
 // 写回持久化：sql.js 常驻内存，每次变更后全量导出到文件
 function save(): void {
   fs.writeFileSync(dbFile, Buffer.from(db.export()))
@@ -70,6 +77,7 @@ export interface Message {
   role: 'user' | 'assistant'
   content: string
   created_at: number
+  agent: string | null
   usage_prompt_tokens: number | null
   usage_completion_tokens: number | null
   usage_total_tokens: number | null
@@ -154,18 +162,20 @@ export function addMessage(
   role: 'user' | 'assistant',
   content: string,
   usage?: Usage | null,
+  agent?: string | null,
 ): Message {
   const id = randomUUID()
   const t = now()
   exec(
-    `INSERT INTO messages (id, project_id, role, content, created_at, usage_prompt_tokens, usage_completion_tokens, usage_total_tokens)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO messages (id, project_id, role, content, created_at, agent, usage_prompt_tokens, usage_completion_tokens, usage_total_tokens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       projectId,
       role,
       content,
       t,
+      agent ?? null,
       usage?.prompt_tokens ?? null,
       usage?.completion_tokens ?? null,
       usage?.total_tokens ?? null,
@@ -177,6 +187,7 @@ export function addMessage(
     role,
     content,
     created_at: t,
+    agent: agent ?? null,
     usage_prompt_tokens: usage?.prompt_tokens ?? null,
     usage_completion_tokens: usage?.completion_tokens ?? null,
     usage_total_tokens: usage?.total_tokens ?? null,

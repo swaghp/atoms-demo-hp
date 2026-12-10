@@ -1,18 +1,21 @@
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { getProject, getLastMessage, addMessage, updateProjectCode } from '../db'
-import { buildMessages, streamGenerate, extractJsx, validateJsx } from '../llm'
+import { buildMessages, streamGenerate, generateBrief, extractJsx, validateJsx } from '../llm'
+import type { Usage } from '../llm'
 
 export const generate = new Hono()
 
 const ALLOWED_MODELS = ['deepseek-chat', 'deepseek-reasoner']
+const ALLOWED_MODES = ['build', 'plan'] as const
+type Mode = (typeof ALLOWED_MODES)[number]
 
-// 流式生成/迭代：POST /api/projects/:id/generate  body: { prompt, model? }
+// 流式生成/迭代：POST /api/projects/:id/generate  body: { prompt, model?, mode? }
 generate.post('/:id/generate', async (c) => {
   const project = getProject(c.req.param('id'))
   if (!project) return c.json({ error: { code: 'NOT_FOUND', message: '项目不存在' } }, 404)
 
-  let body: { prompt?: unknown; model?: unknown }
+  let body: { prompt?: unknown; model?: unknown; mode?: unknown }
   try {
     body = await c.req.json()
   } catch {
@@ -26,20 +29,67 @@ generate.post('/:id/generate', async (c) => {
     return c.json({ error: { code: 'BAD_REQUEST', message: '不支持的 model' } }, 400)
   }
 
+  let mode: Mode = 'build'
+  if (body.mode !== undefined) {
+    if (typeof body.mode !== 'string' || !(ALLOWED_MODES as readonly string[]).includes(body.mode)) {
+      return c.json({ error: { code: 'BAD_REQUEST', message: '不支持的 mode' } }, 400)
+    }
+    mode = body.mode as Mode
+  }
+
   // 去重：与上一条消息相同的 user 消息不重复落库（覆盖重试/重复发送场景）
   const last = getLastMessage(project.id)
   if (!(last && last.role === 'user' && last.content === prompt)) {
     addMessage(project.id, 'user', prompt)
   }
-  const messages = buildMessages(project.code, prompt)
 
   return streamSSE(c, async (stream) => {
     const sendDelta = (delta: string) => {
       stream.writeSSE({ data: JSON.stringify({ type: 'delta', text: delta }) })
     }
+    const sendAgent = (payload: Record<string, unknown>) => {
+      stream.writeSSE({ data: JSON.stringify({ type: 'agent', ...payload }) })
+    }
     const opts = { signal: c.req.raw.signal, model }
 
     try {
+      // 1. Team Leader（Mike）拆解需求为执行 brief；失败则降级跳过，不阻断主流程
+      let briefText = ''
+      let briefUsage: Usage | null = null
+      let briefOk = false
+      try {
+        await sendAgent({ id: 'team_leader', name: 'Mike', role: 'Team Leader' })
+        const brief = await generateBrief(prompt, sendDelta, {
+          ...opts,
+          maxTokens: mode === 'plan' ? 800 : 400,
+        })
+        briefText = brief.text
+        briefUsage = brief.usage
+        briefOk = true
+      } catch {
+        briefText = ''
+        briefUsage = null
+        briefOk = false
+      }
+
+      // 2. Plan 模式：只出方案，不生成代码
+      if (mode === 'plan') {
+        if (briefOk) addMessage(project.id, 'assistant', briefText, briefUsage, 'team_leader')
+        await stream.writeSSE({
+          data: JSON.stringify({ type: 'done', code: '', usage: briefUsage ?? null, plan: briefText }),
+        })
+        return
+      }
+
+      // 3. Build 模式：委派工程师 Alex 生成代码
+      await sendAgent({
+        id: 'engineer',
+        name: 'Alex',
+        role: 'Engineer',
+        steps: ['读取需求', '设计组件结构', '编写 JSX 代码', '自检渲染输出'],
+      })
+      const messages = buildMessages(project.code, prompt)
+
       let first = await streamGenerate(messages, sendDelta, opts)
       let full = first.text
       let usage = first.usage
@@ -72,9 +122,12 @@ generate.post('/:id/generate', async (c) => {
         return
       }
 
-      addMessage(project.id, 'assistant', full, usage)
+      if (briefOk) addMessage(project.id, 'assistant', briefText, null, 'team_leader')
+      addMessage(project.id, 'assistant', full, usage, 'engineer')
       updateProjectCode(project.id, code)
-      await stream.writeSSE({ data: JSON.stringify({ type: 'done', code, usage }) })
+      await stream.writeSSE({
+        data: JSON.stringify({ type: 'done', code, usage, plan: briefText }),
+      })
     } catch (err) {
       if (c.req.raw.signal.aborted) return
       const message = err instanceof Error ? err.message : String(err)

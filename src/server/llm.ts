@@ -1,7 +1,7 @@
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/v1/chat/completions'
 
-const SYSTEM_PROMPT = [
-  '你是一名资深前端工程师 Agent，负责把一个自然语言需求转化为可运行的 React 组件 JSX 代码。',
+const ENGINEER_SYSTEM_PROMPT = [
+  '你是 Alex，AI 团队的工程师 Agent，负责把一个自然语言需求转化为可运行的 React 组件 JSX 代码。',
   '要求：',
   '1. 只输出 JSX 代码本身（可包含多个组件，以及 useState/useEffect 等 hooks）。',
   '2. 不要写任何 import 语句，直接使用全局 React 与 ReactDOM；需要 hooks 时写：const { useState, useEffect } = React;',
@@ -9,6 +9,9 @@ const SYSTEM_PROMPT = [
   '4. 不要输出 HTML 骨架（<html>/<head>/<body>），不要用 Markdown 代码围栏，不要任何解释文字。',
   '5. 界面现代、简洁、美观，采用响应式布局，应用必须真实可交互（点击、输入、增删改查等），而非静态展示。',
 ].join('\n')
+
+const TEAM_LEADER_SYSTEM_PROMPT =
+  '你是 Mike，AI 团队的 Team Leader。把用户需求拆解成简洁的执行 brief：目标、关键约束、质量要点、执行步骤。用中文短句，build 模式不超过 120 字，Plan 模式不超过 300 字，不要写任何代码，不要 Markdown 围栏。'
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
@@ -25,11 +28,12 @@ export interface StreamGenerateOptions {
   signal?: AbortSignal
   model?: string
   timeoutMs?: number
+  maxTokens?: number
 }
 
 // 多轮迭代：带上当前已生成的代码 + 新需求，让模型输出修改后的完整 JSX
 export function buildMessages(currentCode: string, prompt: string): ChatMessage[] {
-  const messages: ChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }]
+  const messages: ChatMessage[] = [{ role: 'system', content: ENGINEER_SYSTEM_PROMPT }]
   if (currentCode) {
     messages.push({
       role: 'user',
@@ -90,6 +94,7 @@ export async function streamGenerate(
           messages,
           stream: true,
           temperature: 0.3,
+          max_tokens: opts.maxTokens,
           stream_options: { include_usage: true },
         }),
         signal: controller.signal,
@@ -166,6 +171,19 @@ export async function streamGenerate(
   }
 
   throw lastError
+}
+
+// Team Leader（Mike）拆解需求为执行 brief，流式返回 brief 文本与 token 用量
+export async function generateBrief(
+  prompt: string,
+  onDelta: (delta: string) => void,
+  opts: StreamGenerateOptions = {},
+): Promise<{ text: string; usage: Usage | null }> {
+  const messages: ChatMessage[] = [
+    { role: 'system', content: TEAM_LEADER_SYSTEM_PROMPT },
+    { role: 'user', content: prompt },
+  ]
+  return streamGenerate(messages, onDelta, opts)
 }
 
 // 从模型输出中提取并规范化 JSX：
