@@ -1,7 +1,18 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { ToastProvider } from './components/Toast'
+import ProjectList from './pages/ProjectList'
+import Workspace from './pages/Workspace'
+
 export default function App() {
   return (
-    <div className="flex h-screen items-center justify-center bg-slate-950 text-slate-100">
-      <h1 className="text-2xl font-bold">Atoms Demo</h1>
-    </div>
+    <BrowserRouter>
+      <ToastProvider>
+        <Routes>
+          <Route path="/" element={<ProjectList />} />
+          <Route path="/p/:id" element={<Workspace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </ToastProvider>
+    </BrowserRouter>
   )
 }
