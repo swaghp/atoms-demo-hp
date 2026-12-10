@@ -44,10 +44,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`toast-enter pointer-events-auto max-w-sm rounded-lg border px-3.5 py-2.5 text-sm shadow-lg backdrop-blur ${
+            className={`toast-enter pointer-events-auto max-w-sm rounded-xl border px-3.5 py-2.5 text-sm shadow-lg ${
               t.type === 'success'
-                ? 'border-emerald-500/30 bg-emerald-950/90 text-emerald-200'
-                : 'border-rose-500/30 bg-rose-950/90 text-rose-200'
+                ? 'border-emerald-200 bg-white text-emerald-700'
+                : 'border-rose-200 bg-white text-rose-600'
             }`}
           >
             {t.message}

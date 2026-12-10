@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { generateProject, getProject, type Project } from '../api'
+import { generateProject, getProject, type AgentInfo, type Project } from '../api'
 import ChatPanel, {
   type ChatMessage,
   type GeneratePhase,
@@ -9,6 +9,12 @@ import ChatPanel, {
 import PreviewPane from '../components/PreviewPane'
 
 type Model = 'deepseek-chat' | 'deepseek-reasoner'
+type Mode = 'build' | 'plan'
+
+interface RouterState {
+  prompt?: string
+  mode?: Mode
+}
 
 export default function Workspace() {
   const { id } = useParams<{ id: string }>()
@@ -27,10 +33,17 @@ export default function Workspace() {
   const [model, setModel] = useState<Model>('deepseek-chat')
   const [lastPrompt, setLastPrompt] = useState('')
 
+  // AI 团队流式状态
+  const [currentAgent, setCurrentAgent] = useState<AgentInfo | null>(null)
+  const [briefText, setBriefText] = useState('')
+  const [steps, setSteps] = useState<string[]>([])
+  const [stepProgress, setStepProgress] = useState(-1)
+
   const abortRef = useRef<AbortController | null>(null)
   const startTimeRef = useRef(0)
+  const autoSentRef = useRef(false)
 
-  const initialPrompt = (location.state as { prompt?: string } | null)?.prompt
+  const routerState = (location.state as RouterState | null) ?? null
 
   useEffect(() => {
     if (!id) return
@@ -66,15 +79,16 @@ export default function Workspace() {
     return () => clearInterval(timer)
   }, [streaming])
 
-  // 规划中超过 1.5s 且未收到 delta 时切到编码中
-  useEffect(() => {
-    if (!streaming || phase !== 'planning') return
-    const timer = setTimeout(() => setPhase('coding'), 1500)
-    return () => clearTimeout(timer)
-  }, [streaming, phase])
+  const resetStreamingState = useCallback(() => {
+    setStreamText('')
+    setBriefText('')
+    setCurrentAgent(null)
+    setSteps([])
+    setStepProgress(-1)
+  }, [])
 
   const handleSend = useCallback(
-    async (prompt: string, isRetry = false) => {
+    async (prompt: string, isRetry = false, mode: Mode = 'build') => {
       if (!id || streaming) return
 
       const controller = new AbortController()
@@ -89,10 +103,11 @@ export default function Workspace() {
           role: 'user',
           content: prompt,
           created_at: Date.now(),
+          agent: null,
         }
         setMessages((prev) => [...prev, userMsg])
       }
-      setStreamText('')
+      resetStreamingState()
       setError(null)
       setStreaming(true)
       setStatus('generating')
@@ -100,50 +115,114 @@ export default function Workspace() {
       setElapsedSeconds(0)
       startTimeRef.current = Date.now()
 
-      let acc = ''
+      // 本轮流式累计文本（闭包内维护，避免依赖 state 时序）
+      let agentId: AgentInfo['id'] | null = null
+      let briefAcc = ''
+      let codeAcc = ''
+      let codeDeltaCount = 0
       let completed = false
+
       try {
         await generateProject(
           id,
           prompt,
           {
+            onAgent: (agent) => {
+              agentId = agent.id
+              setCurrentAgent(agent)
+              if (agent.id === 'engineer') {
+                // 委派：冻结 Mike 的 brief，切换到 Alex 的执行步骤
+                setBriefText(briefAcc)
+                setStreamText('')
+                setSteps(agent.steps ?? [])
+                setStepProgress(0)
+                setPhase('coding')
+              } else {
+                setPhase('planning')
+              }
+            },
             onDelta: (text) => {
-              acc += text
-              setStreamText(acc)
-              setPhase('coding')
+              if (agentId === 'engineer') {
+                codeAcc += text
+                setStreamText(codeAcc)
+                codeDeltaCount++
+                if (codeDeltaCount === 1) {
+                  // 收到第一批代码：前置步骤视为已完成
+                  setStepProgress(2)
+                }
+              } else {
+                briefAcc += text
+                setStreamText(briefAcc)
+              }
             },
             onRestart: () => {
-              // 校验失败进入修正轮：清空首轮累计文本
-              acc = ''
+              // 校验失败进入修正轮：清空首轮代码，步骤重置
+              codeAcc = ''
               setStreamText('')
+              codeDeltaCount = 0
+              setStepProgress(0)
               setPhase('coding')
             },
-            onDone: (newCode, usage) => {
+            onDone: (newCode, usage, plan) => {
               completed = true
-              setCode(newCode)
-              const assistantMsg: ChatMessage = {
-                id: `local-assistant-${Date.now()}`,
-                project_id: id,
-                role: 'assistant',
-                content: acc,
-                created_at: Date.now(),
-                usage,
-                elapsedMs: Date.now() - startTimeRef.current,
+              const elapsedMs = Date.now() - startTimeRef.current
+              const newMessages: ChatMessage[] = []
+
+              if (mode === 'plan') {
+                // Plan 模式：只有 Mike 的方案消息
+                newMessages.push({
+                  id: `local-plan-${Date.now()}`,
+                  project_id: id,
+                  role: 'assistant',
+                  content: plan ?? briefAcc,
+                  created_at: Date.now(),
+                  agent: 'team_leader',
+                  usage,
+                  elapsedMs,
+                })
+              } else {
+                const brief = plan ?? briefAcc
+                if (brief) {
+                  newMessages.push({
+                    id: `local-brief-${Date.now()}`,
+                    project_id: id,
+                    role: 'assistant',
+                    content: brief,
+                    created_at: Date.now(),
+                    agent: 'team_leader',
+                    usage: null,
+                  })
+                }
+                setCode(newCode)
+                newMessages.push({
+                  id: `local-assistant-${Date.now()}`,
+                  project_id: id,
+                  role: 'assistant',
+                  content: codeAcc || newCode,
+                  created_at: Date.now(),
+                  agent: 'engineer',
+                  usage,
+                  elapsedMs,
+                })
               }
-              setMessages((prev) => [...prev, assistantMsg])
+
+              setMessages((prev) => [...prev, ...newMessages])
               setStreamText('')
+              setBriefText('')
+              setSteps([])
+              setStepProgress(-1)
             },
             onError: (_code, message) => {
               setError(message)
               setStatus('error')
             },
           },
-          { model, signal: controller.signal },
+          { model, mode, signal: controller.signal },
         )
       } catch (e) {
         if (e instanceof DOMException && e.name === 'AbortError') {
           // 用户主动停止
-          setStreamText('')
+          resetStreamingState()
           setStatus('idle')
         } else {
           setError(e instanceof Error ? e.message : String(e))
@@ -159,8 +238,17 @@ export default function Workspace() {
         setPhase('done')
       }
     },
-    [id, streaming, model],
+    [id, streaming, model, resetStreamingState],
   )
+
+  // 首页 composer 带 prompt 跳转进来时，自动开始生成
+  useEffect(() => {
+    if (!project || autoSentRef.current) return
+    const prompt = routerState?.prompt
+    if (!prompt) return
+    autoSentRef.current = true
+    void handleSend(prompt, false, routerState?.mode ?? 'build')
+  }, [project, routerState, handleSend])
 
   const handleStop = useCallback(() => {
     abortRef.current?.abort()
@@ -172,19 +260,19 @@ export default function Workspace() {
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-950">
-        <div className="text-sm text-slate-500">加载中…</div>
+      <div className="flex h-screen items-center justify-center bg-[#f8f8f6]">
+        <div className="text-sm text-[#9c9c99]">加载中…</div>
       </div>
     )
   }
 
   if (!project) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-slate-950">
-        <p className="text-sm text-slate-400">{error ?? '项目不存在'}</p>
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[#f8f8f6]">
+        <p className="text-sm text-[#7a7a7a]">{error ?? '项目不存在'}</p>
         <Link
           to="/"
-          className="rounded-lg border border-slate-700 px-4 py-1.5 text-sm text-slate-300 transition hover:border-slate-500"
+          className="rounded-lg border border-[#d4d4d1] bg-white px-4 py-1.5 text-sm text-[#4a4a48] transition hover:border-[#bdbdb9]"
         >
           返回项目列表
         </Link>
@@ -193,12 +281,12 @@ export default function Workspace() {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
-      <header className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+    <div className="flex h-screen flex-col bg-[#f8f8f6] text-[#171717]">
+      <header className="flex items-center justify-between border-b border-[#e8e8e5] bg-white px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <Link
             to="/"
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+            className="rounded-lg p-1.5 text-[#7a7a7a] transition hover:bg-[#f0f0ed] hover:text-[#171717]"
             title="返回项目列表"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -207,12 +295,12 @@ export default function Workspace() {
             </svg>
           </Link>
           <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold text-slate-100">{project.name}</h1>
-            <p className="truncate text-xs text-slate-500">Atoms Demo</p>
+            <h1 className="truncate text-sm font-semibold text-[#171717]">{project.name}</h1>
+            <p className="truncate text-xs text-[#9c9c99]">Atoms Demo · AI 团队</p>
           </div>
         </div>
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <span className={`h-2 w-2 rounded-full ${streaming ? 'animate-pulse bg-emerald-400' : 'bg-slate-600'}`} />
+        <div className="flex items-center gap-2 text-xs text-[#9c9c99]">
+          <span className={`h-2 w-2 rounded-full ${streaming ? 'animate-pulse bg-emerald-500' : 'bg-[#bdbdb9]'}`} />
           {streaming ? '生成中' : '就绪'}
         </div>
       </header>
@@ -222,17 +310,20 @@ export default function Workspace() {
           <ChatPanel
             messages={messages}
             streaming={streaming}
+            currentAgent={currentAgent}
+            briefText={briefText}
             streamText={streamText}
+            steps={steps}
+            stepProgress={stepProgress}
             error={error}
             status={status}
             phase={phase}
             elapsedSeconds={elapsedSeconds}
             model={model}
             onModelChange={(m) => setModel(m as Model)}
-            onSend={handleSend}
+            onSend={(p) => void handleSend(p)}
             onStop={handleStop}
             onRetry={handleRetry}
-            initialPrompt={initialPrompt}
           />
         </div>
         <div className="min-w-0 flex-1">

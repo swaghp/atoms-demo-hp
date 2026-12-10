@@ -7,18 +7,61 @@ export interface Project {
   message_count: number
 }
 
+export type AgentId = 'team_leader' | 'engineer'
+
+export interface AgentInfo {
+  id: AgentId
+  name: string
+  role: string
+  steps?: string[]
+}
+
 export interface Message {
   id: string
   project_id: string
   role: 'user' | 'assistant'
   content: string
   created_at: number
+  agent: AgentId | null
 }
 
 export interface Usage {
   prompt_tokens: number
   completion_tokens: number
   total_tokens: number
+}
+
+/** 后端 messages 表返回的原始行：用量为扁平列 */
+interface RawMessage {
+  id: string
+  project_id: string
+  role: 'user' | 'assistant'
+  content: string
+  created_at: number
+  agent: string | null
+  usage_prompt_tokens: number | null
+  usage_completion_tokens: number | null
+  usage_total_tokens: number | null
+}
+
+function toMessage(row: RawMessage): Message & { usage: Usage | null } {
+  const usage =
+    row.usage_total_tokens != null
+      ? {
+          prompt_tokens: row.usage_prompt_tokens ?? 0,
+          completion_tokens: row.usage_completion_tokens ?? 0,
+          total_tokens: row.usage_total_tokens,
+        }
+      : null
+  return {
+    id: row.id,
+    project_id: row.project_id,
+    role: row.role,
+    content: row.content,
+    created_at: row.created_at,
+    agent: row.agent === 'team_leader' || row.agent === 'engineer' ? row.agent : null,
+    usage,
+  }
 }
 
 function parseErrorMessage(data: unknown, fallback: string): string {
@@ -60,8 +103,9 @@ export function createProject(name: string) {
   })
 }
 
-export function getProject(id: string) {
-  return request<{ project: Project; messages: Message[] }>(`/api/projects/${id}`)
+export async function getProject(id: string) {
+  const data = await request<{ project: Project; messages: RawMessage[] }>(`/api/projects/${id}`)
+  return { project: data.project, messages: data.messages.map(toMessage) }
 }
 
 export function renameProject(id: string, name: string) {
@@ -77,20 +121,23 @@ export function deleteProject(id: string) {
 }
 
 export type GenerateEvent =
+  | { type: 'agent'; id: string; name: string; role: string; steps?: string[] }
   | { type: 'delta'; text: string }
   | { type: 'restart' }
-  | { type: 'done'; code: string; usage: Usage | null }
+  | { type: 'done'; code: string; usage: Usage | null; plan?: string }
   | { type: 'error'; code: string; message: string }
 
 export interface GenerateHandlers {
+  onAgent?: (agent: AgentInfo) => void
   onDelta?: (text: string) => void
   onRestart?: () => void
-  onDone?: (code: string, usage: Usage | null) => void
+  onDone?: (code: string, usage: Usage | null, plan?: string) => void
   onError?: (code: string, message: string) => void
 }
 
 export interface GenerateOptions {
   model?: string
+  mode?: 'build' | 'plan'
   signal?: AbortSignal
 }
 
@@ -107,7 +154,11 @@ export async function generateProject(
   const res = await fetch(`/api/projects/${projectId}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt, ...(opts.model ? { model: opts.model } : {}) }),
+    body: JSON.stringify({
+      prompt,
+      ...(opts.model ? { model: opts.model } : {}),
+      ...(opts.mode ? { mode: opts.mode } : {}),
+    }),
     signal: opts.signal,
   })
 
@@ -148,9 +199,16 @@ export async function generateProject(
         continue
       }
 
-      if (event.type === 'delta') handlers.onDelta?.(event.text)
+      if (event.type === 'agent') {
+        handlers.onAgent?.({
+          id: event.id as AgentId,
+          name: event.name,
+          role: event.role,
+          steps: event.steps,
+        })
+      } else if (event.type === 'delta') handlers.onDelta?.(event.text)
       else if (event.type === 'restart') handlers.onRestart?.()
-      else if (event.type === 'done') handlers.onDone?.(event.code, event.usage ?? null)
+      else if (event.type === 'done') handlers.onDone?.(event.code, event.usage ?? null, event.plan)
       else if (event.type === 'error') handlers.onError?.(event.code ?? '', event.message)
     }
   }

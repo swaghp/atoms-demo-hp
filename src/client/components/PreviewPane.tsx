@@ -35,12 +35,12 @@ export default function PreviewPane({ code }: PreviewPaneProps) {
 
   if (!code) {
     return (
-      <div className="flex h-full items-center justify-center bg-slate-950">
+      <div className="flex h-full items-center justify-center bg-[#f8f8f6]">
         <div className="max-w-sm text-center">
           <p className="mb-2 text-3xl">🖥️</p>
-          <p className="text-sm text-slate-400">还没有生成内容</p>
-          <p className="mt-1 text-xs text-slate-600">
-            在左侧描述你的需求，生成的应用将在这里实时预览
+          <p className="text-sm text-[#7a7a7a]">还没有生成内容</p>
+          <p className="mt-1 text-xs text-[#bdbdb9]">
+            在左侧描述你的需求，AI 团队生成的应用将在这里实时预览
           </p>
         </div>
       </div>
@@ -48,9 +48,9 @@ export default function PreviewPane({ code }: PreviewPaneProps) {
   }
 
   return (
-    <div ref={containerRef} className="flex h-full flex-col bg-slate-950">
-      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-3 py-2">
-        <span className="text-xs font-medium text-slate-400">预览</span>
+    <div ref={containerRef} className="flex h-full flex-col bg-[#f8f8f6]">
+      <div className="flex items-center justify-between border-b border-[#e8e8e5] bg-white px-3 py-2">
+        <span className="text-xs font-medium text-[#4a4a48]">预览</span>
         <div className="flex items-center gap-1">
           <ToolbarButton
             title="刷新"
@@ -122,7 +122,7 @@ function ToolbarButton({
     <button
       title={title}
       onClick={onClick}
-      className="rounded-md p-1.5 text-slate-400 transition hover:bg-slate-700 hover:text-slate-100"
+      className="rounded-md p-1.5 text-[#7a7a7a] transition hover:bg-[#f0f0ed] hover:text-[#171717]"
     >
       {icon}
     </button>
