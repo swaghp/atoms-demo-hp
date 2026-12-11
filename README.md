@@ -82,6 +82,13 @@ npm start              # node dist/server.js（默认端口 8000，PORT 可覆�
 
 ## AI 工具使用
 
-- Trae CN（本次开发主工具，DeepSeek 模型驱动）：免费
-- DeepSeek API（Demo 生成功能，按量付费）：sk- 开头 Key 直连官方 API，按 token 计费
-- （如有其他 AI coding 工具订阅，如 Cursor / Claude Code，请在此补充说明，如「Cursor Pro $20/月」）
+- **Trae CN**（本次开发主工具，AI 编程助手）：免费
+- **DeepSeek 开放平台**（Demo 生成能力，按 token 计费，人民币充值 / 微信支付）
+  - 充值记录：3 笔 × ¥10 = **¥30**（2026-12-10 ~ 12-11）
+  - 累计消费：**¥48.19**（966 次请求 / 121,460,937 tokens，含平台赠送额度）
+
+充值与用量截图（原图见 `docs/assets/billing-*.png`）：
+
+| 用量看板 | 充值订单 |
+|---|---|
+| ![DeepSeek 用量看板](docs/assets/billing-1.png) | ![DeepSeek 充值订单](docs/assets/billing-2.png) |
