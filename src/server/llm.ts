@@ -8,10 +8,23 @@ const ENGINEER_SYSTEM_PROMPT = [
   '3. 代码末尾必须包含：ReactDOM.createRoot(document.getElementById(\'root\')).render(<App />);',
   '4. 不要输出 HTML 骨架（<html>/<head>/<body>），不要用 Markdown 代码围栏，不要任何解释文字。',
   '5. 界面现代、简洁、美观，采用响应式布局，应用必须真实可交互（点击、输入、增删改查等），而非静态展示。',
+  '6. 如需数据持久化（如待办、记账、留言等），使用全局 window.AppDB（若存在）：AppDB.list(table) 返回行数组、AppDB.create(table, row) 创建、AppDB.update(table, id, row) 更新、AppDB.remove(table, id) 删除；行自带 id 字段。用 useEffect 加载初始数据，增删改后同步刷新列表。若 window.AppDB 不存在，则用 useState 内存数据即可。',
 ].join('\n')
 
 const TEAM_LEADER_SYSTEM_PROMPT =
   '你是 Mike，AI 团队的 Team Leader。把用户需求拆解成简洁的执行 brief：目标、关键约束、质量要点、执行步骤。用中文短句，build 模式不超过 120 字，Plan 模式不超过 300 字，不要写任何代码，不要 Markdown 围栏。'
+
+export const BACKEND_PLANNER_SYSTEM_PROMPT = [
+  '你是 Alex 的数据模型助手，从需求中提取数据表设计，只输出 JSON（无 Markdown 围栏、无任何解释文字）：',
+  '{"tables":[{"name":"...","fields":[{"name":"...","type":"text|number|boolean|date","required":true}]}]}',
+  '约束：',
+  '1. 表名/字段名使用小写英文 snake_case；',
+  '2. 字段类型仅限 text / number / boolean / date 四选一；',
+  '3. 不设计关联外键（Demo 级应用）；',
+  '4. 数据表不超过 5 个，每表字段不超过 12 个；',
+  '5. 提取判定：需求涉及任何记录、清单、条目、数据（如待办、记账、留言、库存、联系人、笔记等），必须提取至少 1 张表，字段覆盖需求中提到的全部属性；',
+  '6. 仅当需求明确是纯展示/工具类（如计算器、番茄钟、时钟）且没有任何数据记录时，才输出 {"tables":[]}。',
+].join('\n')
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
@@ -31,16 +44,20 @@ export interface StreamGenerateOptions {
   maxTokens?: number
 }
 
-// 多轮迭代：带上当前已生成的代码 + 新需求，让模型输出修改后的完整 JSX
-export function buildMessages(currentCode: string, prompt: string): ChatMessage[] {
+// 多轮迭代：带上当前已生成的代码 + 数据模型契约（如有）+ 新需求，让模型输出修改后的完整 JSX
+export function buildMessages(currentCode: string, prompt: string, dsl?: { tables: unknown[] } | null): ChatMessage[] {
   const messages: ChatMessage[] = [{ role: 'system', content: ENGINEER_SYSTEM_PROMPT }]
+  const dslHint =
+    dsl && dsl.tables.length > 0
+      ? `\n\n应用已配置数据模型（必须用 window.AppDB 读写这些表，表名与字段名保持一致）：\n${JSON.stringify(dsl)}`
+      : ''
   if (currentCode) {
     messages.push({
       role: 'user',
-      content: `以下是当前已生成的应用 JSX 代码：\n\n${currentCode}\n\n请根据以下新需求修改该应用，并输出修改后的完整 JSX 代码：\n${prompt}`,
+      content: `以下是当前已生成的应用 JSX 代码：\n\n${currentCode}\n\n请根据以下新需求修改该应用，并输出修改后的完整 JSX 代码：\n${prompt}${dslHint}`,
     })
   } else {
-    messages.push({ role: 'user', content: prompt })
+    messages.push({ role: 'user', content: `${prompt}${dslHint}` })
   }
   return messages
 }
@@ -220,6 +237,42 @@ function normalizeImports(code: string): string {
       return line
     })
     .join('\n')
+}
+
+// 后端规划：从需求提取数据模型 DSL（temperature 0.3 已在 streamGenerate 中固定，这里限定 maxTokens）
+export async function generateAppDsl(
+  prompt: string,
+  onDelta: (delta: string) => void,
+  opts: StreamGenerateOptions = {},
+  brief?: string,
+): Promise<{ text: string; usage: Usage | null }> {
+  const messages: ChatMessage[] = [
+    { role: 'system', content: BACKEND_PLANNER_SYSTEM_PROMPT },
+    {
+      role: 'user',
+      content: brief
+        ? `用户需求：${prompt}\n\nTeam Leader 的执行 brief：\n${brief}\n\n请输出数据模型 JSON。`
+        : `用户需求：${prompt}\n\n请输出数据模型 JSON。`,
+    },
+  ]
+  return streamGenerate(messages, onDelta, { ...opts, maxTokens: opts.maxTokens ?? 600 })
+}
+
+// 从模型输出中提取 JSON：剥离 Markdown 围栏、截取第一个 { 到最后一个 }，解析失败返回 null
+export function parseAppDsl(text: string): unknown | null {
+  if (!text) return null
+  let t = text.trim()
+  if (t.startsWith('```')) {
+    t = t.replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '')
+  }
+  const start = t.indexOf('{')
+  const end = t.lastIndexOf('}')
+  if (start === -1 || end === -1 || end < start) return null
+  try {
+    return JSON.parse(t.slice(start, end + 1))
+  } catch {
+    return null
+  }
 }
 
 // 校验生成的 JSX 是否可接受（非空、含挂载入口、含 JSX 元素）。

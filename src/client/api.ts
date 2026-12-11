@@ -2,9 +2,27 @@ export interface Project {
   id: string
   name: string
   code: string
+  app_dsl: string | null
   created_at: number
   updated_at: number
   message_count: number
+}
+
+export interface AppDsl {
+  tables: {
+    name: string
+    fields: {
+      name: string
+      type: 'text' | 'number' | 'boolean' | 'date'
+      required?: boolean
+    }[]
+  }[]
+}
+
+export interface ProjectVersion {
+  id: string
+  message: string | null
+  created_at: number
 }
 
 export type AgentId = 'team_leader' | 'engineer'
@@ -120,18 +138,41 @@ export function deleteProject(id: string) {
   return request<{ ok: boolean }>(`/api/projects/${id}`, { method: 'DELETE' })
 }
 
+export function listProjectVersions(id: string) {
+  return request<{ versions: ProjectVersion[] }>(`/api/projects/${id}/versions`)
+}
+
+export function restoreProjectVersion(id: string, versionId: string) {
+  return request<{ project: Project }>(`/api/projects/${id}/versions/${versionId}/restore`, {
+    method: 'POST',
+  })
+}
+
 export type GenerateEvent =
   | { type: 'agent'; id: string; name: string; role: string; steps?: string[] }
   | { type: 'delta'; text: string }
   | { type: 'restart' }
-  | { type: 'done'; code: string; usage: Usage | null; plan?: string }
+  | {
+      type: 'done'
+      code: string
+      usage: Usage | null
+      plan?: string
+      brief_usage?: Usage | null
+      app?: { name: string; dsl: AppDsl } | null
+    }
   | { type: 'error'; code: string; message: string }
 
 export interface GenerateHandlers {
   onAgent?: (agent: AgentInfo) => void
   onDelta?: (text: string) => void
   onRestart?: () => void
-  onDone?: (code: string, usage: Usage | null, plan?: string) => void
+  onDone?: (
+    code: string,
+    usage: Usage | null,
+    plan?: string,
+    briefUsage?: Usage | null,
+    app?: { name: string; dsl: AppDsl } | null,
+  ) => void
   onError?: (code: string, message: string) => void
 }
 
@@ -208,7 +249,14 @@ export async function generateProject(
         })
       } else if (event.type === 'delta') handlers.onDelta?.(event.text)
       else if (event.type === 'restart') handlers.onRestart?.()
-      else if (event.type === 'done') handlers.onDone?.(event.code, event.usage ?? null, event.plan)
+      else if (event.type === 'done')
+        handlers.onDone?.(
+          event.code,
+          event.usage ?? null,
+          event.plan,
+          event.brief_usage ?? null,
+          event.app ?? null,
+        )
       else if (event.type === 'error') handlers.onError?.(event.code ?? '', event.message)
     }
   }

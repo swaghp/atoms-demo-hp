@@ -3,9 +3,14 @@ import { renderTemplate } from '../renderTemplate'
 
 interface PreviewPaneProps {
   code: string
+  /** 应用 ID（=项目 ID）：注入 AppDB SDK 让生成应用可读写数据 */
+  appId?: string
+  onShare?: () => void
+  onExport?: () => void
+  onHistory?: () => void
 }
 
-export default function PreviewPane({ code }: PreviewPaneProps) {
+export default function PreviewPane({ code, appId, onShare, onExport, onHistory }: PreviewPaneProps) {
   const [frameKey, setFrameKey] = useState(0)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -52,6 +57,43 @@ export default function PreviewPane({ code }: PreviewPaneProps) {
       <div className="flex items-center justify-between border-b border-[#e8e8e5] bg-white px-3 py-2">
         <span className="text-xs font-medium text-[#4a4a48]">预览</span>
         <div className="flex items-center gap-1">
+          {onShare && (
+            <ToolbarButton
+              title="分享"
+              onClick={onShare}
+              icon={
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                </svg>
+              }
+            />
+          )}
+          {onExport && (
+            <ToolbarButton
+              title="导出"
+              onClick={onExport}
+              icon={
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <path d="m7 10 5 5 5-5" />
+                  <path d="M12 15V3" />
+                </svg>
+              }
+            />
+          )}
+          {onHistory && (
+            <ToolbarButton
+              title="历史版本"
+              onClick={onHistory}
+              icon={
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 6v6l4 2" />
+                </svg>
+              }
+            />
+          )}
           <ToolbarButton
             title="刷新"
             onClick={() => setFrameKey((k) => k + 1)}
@@ -101,8 +143,8 @@ export default function PreviewPane({ code }: PreviewPaneProps) {
           key={frameKey}
           title="preview"
           className="h-full w-full border-0 bg-white"
-          sandbox="allow-scripts allow-modals"
-          srcDoc={renderTemplate(code)}
+          sandbox="allow-scripts allow-same-origin allow-modals"
+          srcDoc={renderTemplate(code, { appId })}
         />
       </div>
     </div>
@@ -122,7 +164,7 @@ function ToolbarButton({
     <button
       title={title}
       onClick={onClick}
-      className="rounded-md p-1.5 text-[#7a7a7a] transition hover:bg-[#f0f0ed] hover:text-[#171717]"
+      className="rounded-md p-1.5 text-[#7a7a7a] transition hover:bg-[#f0f0ed] hover:text-[#171717] active:bg-[#e8e8e5]"
     >
       {icon}
     </button>

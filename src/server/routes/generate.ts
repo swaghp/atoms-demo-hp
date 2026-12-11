@@ -1,7 +1,17 @@
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
-import { getProject, getLastMessage, addMessage, updateProjectCode } from '../db'
-import { buildMessages, streamGenerate, generateBrief, extractJsx, validateJsx } from '../llm'
+import { getProject, getLastMessage, addMessage, updateProjectApp, addProjectVersion } from '../db'
+import {
+  buildMessages,
+  streamGenerate,
+  generateBrief,
+  extractJsx,
+  validateJsx,
+  generateAppDsl,
+  parseAppDsl,
+} from '../llm'
+import { validateDsl, initApp } from '../apps/engine'
+import type { AppDsl } from '../apps/engine'
 import type { Usage } from '../llm'
 
 export const generate = new Hono()
@@ -81,14 +91,30 @@ generate.post('/:id/generate', async (c) => {
         return
       }
 
-      // 3. Build 模式：委派工程师 Alex 生成代码
+      // 3. 后端规划：先提取数据模型 DSL（在编码前，作为表名契约传给工程师；失败不阻断）
+      let dsl: AppDsl | null = null
+      let dslJson: string | null = null
+      try {
+        const dslResult = await generateAppDsl(prompt, () => {}, opts, briefOk ? briefText : undefined)
+        const parsed = parseAppDsl(dslResult.text)
+        if (parsed) {
+          const validated = validateDsl(parsed)
+          dsl = validated
+          dslJson = JSON.stringify(validated)
+        }
+      } catch {
+        dsl = null
+        dslJson = null
+      }
+
+      // 4. Build 模式：委派工程师 Alex 生成代码（携带数据模型契约）
       await sendAgent({
         id: 'engineer',
         name: 'Alex',
         role: 'Engineer',
         steps: ['读取需求', '设计组件结构', '编写 JSX 代码', '自检渲染输出'],
       })
-      const messages = buildMessages(project.code, prompt)
+      const messages = buildMessages(project.code, prompt, dsl)
 
       let first = await streamGenerate(messages, sendDelta, opts)
       let full = first.text
@@ -122,11 +148,32 @@ generate.post('/:id/generate', async (c) => {
         return
       }
 
+      // 5. 落库 + 版本快照 + done
       if (briefOk) addMessage(project.id, 'assistant', briefText, null, 'team_leader')
       addMessage(project.id, 'assistant', full, usage, 'engineer')
-      updateProjectCode(project.id, code)
+
+      if (dsl && dslJson) {
+        updateProjectApp(project.id, code, dslJson)
+        try {
+          initApp(project.id, dsl)
+        } catch {
+          // 应用库初始化失败不阻断主流程
+        }
+      } else {
+        updateProjectApp(project.id, code, null)
+      }
+      // 每次成功生成都自动版本快照（含纯前端应用）
+      addProjectVersion(project.id, code, dslJson, prompt.slice(0, 30))
+
       await stream.writeSSE({
-        data: JSON.stringify({ type: 'done', code, usage, plan: briefText }),
+        data: JSON.stringify({
+          type: 'done',
+          code,
+          usage,
+          plan: briefText,
+          brief_usage: briefUsage,
+          app: dsl ? { name: project.name, dsl } : null,
+        }),
       })
     } catch (err) {
       if (c.req.raw.signal.aborted) return

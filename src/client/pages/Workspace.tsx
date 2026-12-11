@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { generateProject, getProject, type AgentInfo, type Project } from '../api'
+import {
+  generateProject,
+  getProject,
+  type AgentInfo,
+  type AppDsl,
+  type Project,
+  type Usage,
+} from '../api'
 import ChatPanel, {
   type ChatMessage,
   type GeneratePhase,
   type GenerateStatus,
 } from '../components/ChatPanel'
 import PreviewPane from '../components/PreviewPane'
+import VersionHistoryModal from '../components/VersionHistoryModal'
+import { useToast } from '../components/Toast'
+import { renderExportHtml } from '../renderTemplate'
 
 type Model = 'deepseek-chat' | 'deepseek-reasoner'
 type Mode = 'build' | 'plan'
@@ -16,12 +26,27 @@ interface RouterState {
   mode?: Mode
 }
 
+const README_TEMPLATE = `# Atoms 导出的应用
+
+## 文件清单
+- \`index.html\`：自包含入口页面，双击即可在浏览器中打开预览（依赖 unpkg CDN 提供 React / ReactDOM / Babel，需联网）。
+- \`app.jsx\`：应用源码（JSX）。
+- \`schema.json\`：数据模型定义（如无数据模型则为空表结构）。
+
+## 部署
+将整个文件夹上传到任意静态托管服务（如 Vercel、Netlify、GitHub Pages、Nginx 等）即可访问 \`index.html\`。
+`
+
 export default function Workspace() {
   const { id } = useParams<{ id: string }>()
   const location = useLocation()
+  const toast = useToast()
   const [project, setProject] = useState<Project | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [code, setCode] = useState('')
+  const [appDsl, setAppDsl] = useState<AppDsl | null>(null)
+  const [briefUsage, setBriefUsage] = useState<Usage | null>(null)
+  const [showHistory, setShowHistory] = useState(false)
   const [loading, setLoading] = useState(true)
   const [streaming, setStreaming] = useState(false)
   const [streamText, setStreamText] = useState('')
@@ -32,6 +57,7 @@ export default function Workspace() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [model, setModel] = useState<Model>('deepseek-chat')
   const [lastPrompt, setLastPrompt] = useState('')
+  const [mobileView, setMobileView] = useState<'chat' | 'preview'>('chat')
 
   // AI 团队流式状态
   const [currentAgent, setCurrentAgent] = useState<AgentInfo | null>(null)
@@ -57,6 +83,11 @@ export default function Workspace() {
         setProject(data.project)
         setMessages(data.messages)
         setCode(data.project.code)
+        try {
+          setAppDsl(data.project.app_dsl ? (JSON.parse(data.project.app_dsl) as AppDsl) : null)
+        } catch {
+          setAppDsl(null)
+        }
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
@@ -78,6 +109,11 @@ export default function Workspace() {
     }, 1000)
     return () => clearInterval(timer)
   }, [streaming])
+
+  // 生成完成自动切到预览（移动端 Tab）
+  useEffect(() => {
+    if (status === 'success') setMobileView('preview')
+  }, [status])
 
   const resetStreamingState = useCallback(() => {
     setStreamText('')
@@ -163,10 +199,12 @@ export default function Workspace() {
               setStepProgress(0)
               setPhase('coding')
             },
-            onDone: (newCode, usage, plan) => {
+            onDone: (newCode, usage, plan, briefUsage, app) => {
               completed = true
               const elapsedMs = Date.now() - startTimeRef.current
               const newMessages: ChatMessage[] = []
+              setAppDsl(app?.dsl ?? null)
+              setBriefUsage(briefUsage ?? null)
 
               if (mode === 'plan') {
                 // Plan 模式：只有 Mike 的方案消息
@@ -203,6 +241,9 @@ export default function Workspace() {
                   agent: 'engineer',
                   usage,
                   elapsedMs,
+                  briefUsage: briefUsage ?? null,
+                  appDsl: app?.dsl ?? null,
+                  model,
                 })
               }
 
@@ -258,6 +299,67 @@ export default function Workspace() {
     if (lastPrompt && !streaming) void handleSend(lastPrompt, true)
   }, [lastPrompt, streaming, handleSend])
 
+  const handleShare = useCallback(async () => {
+    if (!code) {
+      toast.show('error', '还没有生成内容')
+      return
+    }
+    if (!id) return
+    const url = `${window.location.origin}/apps/${id}`
+    try {
+      await navigator.clipboard.writeText(url)
+    } catch {
+      // 剪贴板不可用时静默失败
+    }
+    window.open(url, '_blank', 'noopener')
+    toast.show('success', '分享链接已复制，新窗口已打开')
+  }, [code, id, toast])
+
+  const handleExport = useCallback(async () => {
+    if (!code) {
+      toast.show('error', '还没有生成内容')
+      return
+    }
+    toast.show('success', '正在导出…')
+    try {
+      const JSZip = (await import('jszip')).default
+      const zip = new JSZip()
+      zip.file('index.html', renderExportHtml(code))
+      zip.file('app.jsx', code)
+      zip.file('schema.json', JSON.stringify(appDsl ?? { tables: [] }, null, 2))
+      zip.file('README.md', README_TEMPLATE)
+      const blob = await zip.generateAsync({ type: 'blob' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${project?.name || 'atoms-app'}-export.zip`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      toast.show('success', '导出完成')
+    } catch (e) {
+      toast.show('error', e instanceof Error ? e.message : String(e))
+    }
+  }, [code, appDsl, project?.name, toast])
+
+  const handleHistory = useCallback(() => {
+    setShowHistory(true)
+  }, [])
+
+  const handleRestored = useCallback(
+    (p: Project) => {
+      setCode(p.code)
+      try {
+        setAppDsl(p.app_dsl ? (JSON.parse(p.app_dsl) as AppDsl) : null)
+      } catch {
+        setAppDsl(null)
+      }
+      toast.show('success', '已还原历史版本')
+    },
+    [toast],
+  )
+
   if (loading) {
     return (
       <div className="flex h-screen items-center justify-center bg-[#f8f8f6]">
@@ -281,7 +383,7 @@ export default function Workspace() {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-[#f8f8f6] text-[#171717]">
+    <div className="flex h-dvh flex-col bg-[#f8f8f6] text-[#171717] md:h-screen">
       <header className="flex items-center justify-between border-b border-[#e8e8e5] bg-white px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <Link
@@ -305,8 +407,27 @@ export default function Workspace() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1">
-        <div className="w-full max-w-md shrink-0">
+      {/* 移动端分段 Tab：对话 / 预览 */}
+      <div className="flex items-center border-b border-[#e8e8e5] bg-white md:hidden">
+        {(['chat', 'preview'] as const).map((v) => (
+          <button
+            key={v}
+            onClick={() => setMobileView(v)}
+            className={`flex-1 border-b-2 py-2.5 text-sm font-medium transition ${
+              mobileView === v
+                ? 'border-[#6e56cf] text-[#171717]'
+                : 'border-transparent text-[#9c9c99]'
+            }`}
+          >
+            {v === 'chat' ? '对话' : '预览'}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div
+          className={`${mobileView === 'chat' ? 'flex' : 'hidden'} min-h-0 w-full flex-1 md:flex md:w-[448px] md:max-w-md md:shrink-0 md:flex-none`}
+        >
           <ChatPanel
             messages={messages}
             streaming={streaming}
@@ -326,10 +447,26 @@ export default function Workspace() {
             onRetry={handleRetry}
           />
         </div>
-        <div className="min-w-0 flex-1">
-          <PreviewPane code={code} />
+        <div
+          className={`${mobileView === 'preview' ? 'block' : 'hidden'} min-h-0 min-w-0 flex-1 md:block`}
+        >
+          <PreviewPane
+            code={code}
+            appId={id}
+            onShare={handleShare}
+            onExport={handleExport}
+            onHistory={handleHistory}
+          />
         </div>
       </div>
+
+      {showHistory && id && (
+        <VersionHistoryModal
+          projectId={id}
+          onClose={() => setShowHistory(false)}
+          onRestored={handleRestored}
+        />
+      )}
     </div>
   )
 }

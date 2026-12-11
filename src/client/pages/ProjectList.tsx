@@ -179,7 +179,7 @@ export default function ProjectList() {
     <div className="min-h-screen bg-[#f8f8f6] text-[#171717]">
       {/* 顶部品牌栏（Atoms 风格：Logo + 公告胶囊） */}
       <header className="sticky top-0 z-40 border-b border-[#e8e8e5] bg-[#f3f3f0]/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-5xl items-center gap-4 px-6">
+        <div className="mx-auto flex h-14 max-w-5xl items-center gap-4 px-4 md:px-6">
           <div className="flex items-center gap-2">
             <span className="grid h-7 w-7 place-items-center rounded-lg bg-[#020617] text-sm font-bold text-white">
               A
@@ -215,7 +215,7 @@ export default function ProjectList() {
 
       {/* 浅蓝演示横幅（模仿 Atoms「Wait… Atoms built this game?」） */}
       {showBanner && (
-        <div className="mx-auto mt-4 max-w-5xl px-6">
+        <div className="mx-auto mt-4 max-w-5xl px-4 md:px-6">
           <div className="flex items-center justify-between gap-3 rounded-xl bg-[#b0c6fe] px-4 py-3">
             <span className="min-w-0 truncate text-sm font-medium text-[#1e2a4a]">
               🎮 Wait… 连小游戏都能让 Alex 生成？
@@ -243,7 +243,7 @@ export default function ProjectList() {
         </div>
       )}
 
-      <main className="mx-auto max-w-5xl px-6 pb-20">
+      <main className="mx-auto max-w-5xl px-4 pb-20 md:px-6">
         {error && (
           <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-600">
             {error}
@@ -251,7 +251,7 @@ export default function ProjectList() {
         )}
 
         {/* 大标题 */}
-        <h1 className="mt-12 text-3xl font-bold tracking-tight sm:text-4xl">
+        <h1 className="mt-8 text-3xl font-bold tracking-tight sm:text-4xl md:mt-12">
           你的下一个产品从这里开始
         </h1>
         <p className="mt-3 text-sm text-[#7a7a7a] sm:text-base">
@@ -273,10 +273,10 @@ export default function ProjectList() {
               rows={3}
               autoFocus
               placeholder=" "
-              className="min-h-[84px] w-full resize-none bg-transparent text-lg leading-relaxed text-[#171717] outline-none placeholder-transparent"
+              className="min-h-[84px] w-full resize-none bg-transparent text-base leading-relaxed text-[#171717] outline-none placeholder-transparent md:text-lg"
             />
             {!prompt && (
-              <div className="pointer-events-none absolute inset-0 text-lg leading-relaxed text-[#9c9c99]">
+              <div className="pointer-events-none absolute inset-0 text-base leading-relaxed text-[#9c9c99] md:text-lg">
                 请{' '}
                 <span className="rounded-md bg-[#cfc8f8]/70 px-1.5 py-0.5 font-medium text-[#5b4bb8]">
                   Alex
@@ -352,7 +352,7 @@ export default function ProjectList() {
                 key={ex.name}
                 onClick={() => void handleExample(ex)}
                 disabled={creating}
-                className="group rounded-xl border border-[#e5e5e2] bg-white p-4 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-50"
+                className="group rounded-xl border border-[#e5e5e2] bg-white p-3 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-50 md:p-4"
               >
                 <span className={`mb-3 grid h-10 w-10 place-items-center rounded-lg text-xl ${ex.bg}`}>
                   {ex.emoji}
@@ -419,7 +419,7 @@ export default function ProjectList() {
                         <h3 className="truncate text-sm font-semibold text-[#171717]">{p.name}</h3>
                       )}
                     </div>
-                    <div className="flex shrink-0 gap-1 opacity-0 transition group-hover:opacity-100">
+                    <div className="flex shrink-0 gap-1 opacity-100 transition md:opacity-0 md:group-hover:opacity-100">
                       <button
                         title="重命名"
                         onClick={(e) => {
@@ -564,7 +564,7 @@ function ModeDropdown({
         </svg>
       </button>
       {open && (
-        <div className="absolute bottom-full right-0 z-50 mb-1.5 w-56 rounded-xl border border-[#e5e5e2] bg-white p-1.5 shadow-lg">
+        <div className="absolute bottom-full right-0 z-50 mb-1.5 w-56 max-w-[calc(100vw_-_2rem)] rounded-xl border border-[#e5e5e2] bg-white p-1.5 shadow-lg">
           {MODES.map((m) => (
             <button
               key={m.value}
@@ -591,6 +591,14 @@ function ModeDropdown({
 }
 
 function Modal({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  useEffect(() => {
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prev
+    }
+  }, [])
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"

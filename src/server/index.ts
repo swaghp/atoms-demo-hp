@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { projects } from './routes/projects'
 import { generate } from './routes/generate'
+import { apps } from './apps/routes'
 
 loadEnv()
 
@@ -23,6 +24,9 @@ app.get('/api/health', (c) => c.json({ ok: true, service: 'atoms-demo' }))
 
 app.route('/api/projects', projects)
 app.route('/api/projects', generate)
+
+// 分享页与应用数据 API：需挂在 serveStatic 之前，避免 /apps/:id 被静态托管吞掉
+app.route('/apps', apps)
 
 // 托管前端构建产物（相对 server 文件位置解析，兼容部署时 CWD=dist 的情况）
 const dir = path.dirname(fileURLToPath(import.meta.url))

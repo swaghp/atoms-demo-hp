@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AgentInfo, Message, Usage } from '../api'
+import type { AgentInfo, AppDsl, Message, Usage } from '../api'
 
 export interface ChatMessage extends Message {
   usage?: Usage | null
   elapsedMs?: number
+  briefUsage?: Usage | null
+  appDsl?: AppDsl | null
+  model?: string
 }
 
 export type GenerateStatus = 'idle' | 'generating' | 'success' | 'error'
@@ -44,6 +47,18 @@ function formatSeconds(total: number): string {
   const m = Math.floor(total / 60)
   const s = total % 60
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+/** 每百万 tokens 价格（¥） */
+const MODEL_PRICES: Record<string, { input: number; output: number }> = {
+  'deepseek-chat': { input: 2, output: 8 },
+  'deepseek-reasoner': { input: 4, output: 16 },
+}
+
+function estimateCost(model: string, usage: Usage): string {
+  const price = MODEL_PRICES[model] ?? MODEL_PRICES['deepseek-chat']
+  const cost = (usage.prompt_tokens * price.input + usage.completion_tokens * price.output) / 1_000_000
+  return `约 ¥${cost.toFixed(4)}`
 }
 
 function isCode(content: string): boolean {
@@ -199,8 +214,8 @@ export default function ChatPanel({
         <div ref={bottomRef} />
       </div>
 
-      <div className="border-t border-[#e8e8e5] bg-white p-3">
-        <div className="mb-2 flex items-center justify-between">
+      <div className="border-t border-[#e8e8e5] bg-white p-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))]">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <label className="flex items-center gap-1.5 text-xs text-[#7a7a7a]">
             模型
             <select
@@ -224,10 +239,10 @@ export default function ChatPanel({
               submit()
             }
           }}
-          rows={3}
+          rows={2}
           disabled={streaming}
           placeholder="继续描述修改需求，回车发送，Shift+Enter 换行…"
-          className="w-full resize-none rounded-xl border border-[#d4d4d1] bg-white px-3 py-2 text-sm text-[#171717] placeholder-[#bdbdb9] outline-none transition focus:border-[#6e56cf] disabled:opacity-50"
+          className="w-full resize-none rounded-xl border border-[#d4d4d1] bg-white px-3 py-2 text-sm text-[#171717] placeholder-[#bdbdb9] outline-none transition focus:border-[#6e56cf] disabled:opacity-50 md:min-h-[78px]"
         />
         <div className="mt-2 flex justify-end gap-2">
           {streaming ? (
@@ -270,14 +285,16 @@ function AgentBubble({ msg }: { msg: ChatMessage }) {
           {text}
         </div>
       )}
-      {msg.usage?.total_tokens != null && (
+      {isEngineer && msg.usage?.total_tokens != null ? (
+        <GenerateReport msg={msg} />
+      ) : msg.usage?.total_tokens != null ? (
         <div className="flex items-center gap-3 border-t border-[#f0f0ed] px-3 py-1.5 text-xs text-[#bdbdb9]">
           <span>{msg.usage.total_tokens} tokens</span>
           {msg.elapsedMs != null && (
             <span>耗时 {formatSeconds(Math.floor(msg.elapsedMs / 1000))}</span>
           )}
         </div>
-      )}
+      ) : null}
     </div>
   )
 
@@ -307,6 +324,26 @@ function AgentBubble({ msg }: { msg: ChatMessage }) {
         </div>
         {bubble}
       </div>
+    </div>
+  )
+}
+
+/** 工程师生成报告：规划/编码 tokens + 耗时 + 估算成本 + 数据模型徽章 */
+function GenerateReport({ msg }: { msg: ChatMessage }) {
+  const usage = msg.usage!
+  const briefTok = msg.briefUsage?.total_tokens
+  const elapsed = msg.elapsedMs != null ? formatSeconds(Math.floor(msg.elapsedMs / 1000)) : '—'
+  const cost = estimateCost(msg.model ?? 'deepseek-chat', usage)
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#f0f0ed] px-3 py-2 text-xs text-[#9c9c99]">
+      <span>
+        ⚡ 本次生成 · 规划 {briefTok ?? '—'} tok · 编码 {usage.total_tokens} tok · 耗时 {elapsed}
+      </span>
+      <span>{cost}</span>
+      {msg.appDsl && (
+        <span className="rounded-full bg-[#f0f0ed] px-2 py-0.5 text-[#9c9c99]">🗄 数据模型已生成</span>
+      )}
     </div>
   )
 }
