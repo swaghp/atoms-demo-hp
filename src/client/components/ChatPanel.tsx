@@ -332,14 +332,20 @@ function AgentBubble({ msg }: { msg: ChatMessage }) {
 function GenerateReport({ msg }: { msg: ChatMessage }) {
   const usage = msg.usage!
   const briefTok = msg.briefUsage?.total_tokens
-  const elapsed = msg.elapsedMs != null ? formatSeconds(Math.floor(msg.elapsedMs / 1000)) : '—'
+  const elapsedStr =
+    msg.elapsedMs != null ? `耗时 ${formatSeconds(Math.floor(msg.elapsedMs / 1000))}` : null
   const cost = estimateCost(msg.model ?? 'deepseek-chat', usage)
+
+  const parts = [
+    '⚡ 本次生成',
+    briefTok != null ? `规划 ${briefTok} tok` : null,
+    `编码 ${usage.total_tokens} tok`,
+    elapsedStr,
+  ].filter(Boolean)
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#f0f0ed] px-3 py-2 text-xs text-[#9c9c99]">
-      <span>
-        ⚡ 本次生成 · 规划 {briefTok ?? '—'} tok · 编码 {usage.total_tokens} tok · 耗时 {elapsed}
-      </span>
+      <span>{parts.join(' · ')}</span>
       <span>{cost}</span>
       {msg.appDsl && (
         <span className="rounded-full bg-[#f0f0ed] px-2 py-0.5 text-[#9c9c99]">🗄 数据模型已生成</span>

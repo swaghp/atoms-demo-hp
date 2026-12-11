@@ -60,6 +60,7 @@ export default function PreviewPane({ code, appId, onShare, onExport, onHistory 
           {onShare && (
             <ToolbarButton
               title="分享"
+              label="分享"
               onClick={onShare}
               icon={
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -71,7 +72,8 @@ export default function PreviewPane({ code, appId, onShare, onExport, onHistory 
           )}
           {onExport && (
             <ToolbarButton
-              title="导出"
+              title="导出代码包"
+              label="导出"
               onClick={onExport}
               icon={
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -85,6 +87,7 @@ export default function PreviewPane({ code, appId, onShare, onExport, onHistory 
           {onHistory && (
             <ToolbarButton
               title="历史版本"
+              label="历史"
               onClick={onHistory}
               icon={
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -155,18 +158,21 @@ function ToolbarButton({
   title,
   onClick,
   icon,
+  label,
 }: {
   title: string
   onClick: () => void
   icon: ReactNode
+  label?: string
 }) {
   return (
     <button
       title={title}
       onClick={onClick}
-      className="rounded-md p-1.5 text-[#7a7a7a] transition hover:bg-[#f0f0ed] hover:text-[#171717] active:bg-[#e8e8e5]"
+      className="flex items-center gap-1 rounded-md p-1.5 text-[#7a7a7a] transition hover:bg-[#f0f0ed] hover:text-[#171717] active:bg-[#e8e8e5]"
     >
       {icon}
+      {label && <span className="hidden text-xs md:inline">{label}</span>}
     </button>
   )
 }

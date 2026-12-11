@@ -191,7 +191,7 @@ export default function ProjectList() {
             <div className="hidden flex-1 justify-center md:flex">
               <div className="flex items-center gap-2 rounded-full bg-[#d1d1cf]/70 px-3.5 py-1.5 text-xs text-[#4a4a48]">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                AI 团队已就绪 · Mike 拆解需求，Alex 生成代码
+                生成应用带真实数据库 · 可分享 / 可回滚 / 可导出
                 <button
                   onClick={() => setShowNotice(false)}
                   className="ml-1 text-[#7a7a7a] transition hover:text-[#171717]"
@@ -336,6 +336,32 @@ export default function ProjectList() {
                   {a.role}
                 </span>
                 <span className="hidden text-xs text-[#9c9c99] sm:inline">{a.desc}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 能力亮点（生成应用后可用） */}
+        <section className="mt-10">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[#7a7a7a]">
+            能力亮点 · 生成后即可体验
+          </h2>
+          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              { icon: '🔗', name: '独立分享链接', desc: '每个应用都有专属 URL，打开即用' },
+              { icon: '🕐', name: '版本回滚', desc: '每次生成自动快照，一键回到任意版本' },
+              { icon: '📦', name: '导出代码包', desc: '下载 zip，脱离平台也能跑' },
+              { icon: '⚡', name: '生成报告', desc: '分段 token、耗时与成本一目了然' },
+            ].map((f) => (
+              <div
+                key={f.name}
+                className="rounded-xl border border-[#e5e5e2] bg-white p-4"
+              >
+                <span className="mb-2 block text-lg">{f.icon}</span>
+                <span className="mb-0.5 block text-sm font-semibold text-[#171717]">
+                  {f.name}
+                </span>
+                <span className="block text-xs leading-relaxed text-[#9c9c99]">{f.desc}</span>
               </div>
             ))}
           </div>
